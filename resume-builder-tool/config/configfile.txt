@@ -1,0 +1,190 @@
+
+import os
+import sys
+import json
+import argparse
+import warnings
+import urllib3
+import requests
+from pathlib import Path
+from dotenv import load_dotenv
+load_dotenv()
+urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+COPILOT_CLIENT_ID = "Iv1.b507a08c87ecfe98"
+TOKEN_CACHE = Path.home() / ".copilot-token.json"
+# Proxy config
+os.environ["HTTP_PROXY"] = "http://devproxy01.chq.ei:8080"
+os.environ["HTTPS_PROXY"] = "http://devproxy01.chq.ei:8080"
+
+def device_login():
+    """One-time OAuth device flow to unlock enterprise Copilot models (Claude, etc.)."""
+    print("Starting GitHub Copilot device login...\n")
+    r = requests.post(
+        "https://github.com/login/device/code",
+        json={"client_id": COPILOT_CLIENT_ID, "scope": "copilot"},
+        headers={"Accept": "application/json"},
+        verify=False,
+    )
+    r.raise_for_status()
+    data = r.json()
+    print(f"  Open: {data['verification_uri']}")
+    print(f"  Enter code: {data['user_code']}\n")
+    print("Waiting for authorization...")
+    import time
+    interval = data.get("interval", 5)
+    while True:
+        time.sleep(interval)
+        tr = requests.post(
+            "https://github.com/login/oauth/access_token",
+            json={
+                "client_id": COPILOT_CLIENT_ID,
+                "device_code": data["device_code"],
+                "grant_type": "urn:ietf:params:oauth:grant-type:device_code",
+            },
+            headers={"Accept": "application/json"},
+            verify=False,
+        )
+        result = tr.json()
+        if "access_token" in result:
+            TOKEN_CACHE.write_text(json.dumps({"access_token": result["access_token"]}))
+            TOKEN_CACHE.chmod(0o600)
+            print(f"\n✓ Login successful! Enterprise models now available.")
+            print(f"  Token cached at: {TOKEN_CACHE}")
+            return
+        if result.get("error") == "authorization_pending":
+            continue
+        if result.get("error") == "slow_down":
+            interval += 5
+            continue
+        print(f"Login failed: {result.get('error_description', result.get('error'))}")
+        sys.exit(1)
+
+def get_cached_oauth_token():
+    try:
+        return json.loads(TOKEN_CACHE.read_text()).get("access_token")
+    except (FileNotFoundError, json.JSONDecodeError, KeyError):
+        return None
+
+def get_copilot_jwt(oauth_token):
+    """Exchange OAuth token for a short-lived Copilot JWT + discover enterprise endpoint."""
+    r = requests.get(
+        "https://api.github.com/copilot_internal/v2/token",
+        headers={"Authorization": f"token {oauth_token}", "User-Agent": "GithubCopilot/1.155.0"},
+        verify=False,
+    )
+    if r.status_code != 200:
+        return None
+    data = r.json()
+    return {
+        "token": data["token"],
+        "api_endpoint": data.get("endpoints", {}).get("api", "https://api.individual.githubcopilot.com"),
+    }
+
+def chat_copilot_enterprise(jwt, model, messages, temperature, max_tokens, top_p):
+    """Chat via the enterprise Copilot API (supports Claude, GPT-4o, etc.)."""
+    r = requests.post(
+        f"{jwt['api_endpoint']}/chat/completions",
+        headers={
+            "Authorization": f"Bearer {jwt['token']}",
+            "Content-Type": "application/json",
+            "Editor-Version": "vscode/1.95.0",
+            "Editor-Plugin-Version": "copilot/1.155.0",
+            "Openai-Intent": "conversation-panel",
+            "Copilot-Integration-Id": "vscode-chat",
+        },
+        json={
+            "model": model,
+            "messages": messages,
+            "temperature": temperature,
+            "max_tokens": max_tokens,
+            "top_p": top_p,
+            "stream": False,
+        },
+        verify=False,
+    )
+    r.raise_for_status()
+    return r.json()["choices"][0]["message"]["content"]
+
+def chat_github_models(token, model, messages, temperature, max_tokens, top_p):
+    """Fallback: Chat via GitHub Models API (limited model set)."""
+    from openai import OpenAI
+    client = OpenAI(base_url="https://models.inference.ai.azure.com", api_key=token)
+    response = client.chat.completions.create(
+        model=model,
+        messages=messages,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        top_p=top_p,
+    )
+    return response.choices[0].message.content
+
+ENTERPRISE_MODELS = [
+    "claude-opus-4", "claude-sonnet-4", "claude-sonnet-4-thinking",
+    "claude-3.5-sonnet", "claude-3.5-haiku",
+    "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+    "o1", "o1-mini", "o3", "o3-mini", "o4-mini",
+]
+MODELS_API_MODELS = [
+    "gpt-4o", "gpt-4o-mini",
+    "Meta-Llama-3.1-405B-Instruct", "Meta-Llama-3.1-8B-Instruct",
+]
+
+def main():
+    parser = argparse.ArgumentParser(description="GitHub Copilot Chat (Enterprise + Models API)")
+    parser.add_argument("prompt", nargs="?", help="Your prompt (or use --message)")
+    parser.add_argument("-m", "--model", default="gpt-4o", help=f"Model to use (default: gpt-4o)")
+    parser.add_argument("-s", "--system", default="You are a helpful technical assistant.", help="System prompt")
+    parser.add_argument("--temperature", type=float, default=1.0)
+    parser.add_argument("--max-tokens", type=int, default=1000)
+    parser.add_argument("--top-p", type=float, default=1.0)
+    parser.add_argument("--login", action="store_true", help="Run device login for enterprise models")
+    parser.add_argument("--list-models", action="store_true", help="Show available models")
+    args = parser.parse_args()
+    if args.login:
+        device_login()
+        return
+    if args.list_models:
+        oauth = get_cached_oauth_token()
+        print("Enterprise models (run --login first):" if oauth else "Enterprise models (run --login to enable):")
+        for m in ENTERPRISE_MODELS:
+            print(f"  {'✓' if oauth else '○'} {m}")
+        print("\nGitHub Models API (always available):")
+        for m in MODELS_API_MODELS:
+            print(f"  ✓ {m}")
+        return
+    if not args.prompt:
+        parser.print_help()
+        return
+    token = os.getenv("GITHUB_TOKEN")
+    if not token:
+        print("Error: GITHUB_TOKEN not set in environment or .env file")
+        sys.exit(1)
+    messages = [
+        {"role": "system", "content": args.system},
+        {"role": "user", "content": args.prompt},
+    ]
+    print(f"Using model: {args.model}")
+    # Try enterprise Copilot API first (for Claude and all models)
+    oauth_token = get_cached_oauth_token()
+    if oauth_token:
+        jwt = get_copilot_jwt(oauth_token)
+        if jwt:
+            try:
+                result = chat_copilot_enterprise(jwt, args.model, messages, args.temperature, args.max_tokens, args.top_p)
+                print(result)
+                return
+            except Exception as e:
+                print(f"Enterprise API error: {e}. Falling back to GitHub Models API...")
+    # Fallback to GitHub Models API
+    try:
+        result = chat_github_models(token, args.model, messages, args.temperature, args.max_tokens, args.top_p)
+        print(result)
+    except Exception as e:
+        print(f"Error: {e}")
+        if not oauth_token:
+            print("\nTip: Run 'python copilot_chat.py --login' to enable enterprise models (Claude, etc.)")
+        sys.exit(1)
+
+if __name__ == "__main__":
+    main()
+ 

@@ -1,0 +1,175 @@
+<main class="shell">
+  <section class="hero-panel">
+    <p class="eyebrow">AI Resume Chatbot</p>
+    <h1>{{ title() }}</h1>
+    <p class="hero-copy">
+      Feed a job description into chat. The app reads your resume JSON, rewrites the summary and
+      experience for the role, estimates ATS keyword alignment, and opens a print-ready PDF flow.
+    </p>
+
+    @if (loadError()) {
+      <div class="status-card error">{{ loadError() }}</div>
+    } @else if (!isLoaded()) {
+      <div class="status-card">Loading resume data from data/personal.json...</div>
+    } @else {
+      <div class="status-grid">
+        <article class="status-card">
+          <span class="label">Candidate</span>
+          <strong>{{ tailoredResume()?.personal?.name }}</strong>
+          <span>{{ tailoredResume()?.personal?.email }}</span>
+        </article>
+        <article class="status-card accent">
+          <span class="label">ATS score</span>
+          <strong>{{ analysis()?.score ?? 0 }}%</strong>
+          <span>Keyword-based estimate</span>
+        </article>
+      </div>
+    }
+  </section>
+
+  <section class="workspace-panel">
+    <div class="chat-panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Conversation</p>
+          <h2>Job description chat</h2>
+        </div>
+      </div>
+
+      <div class="chat-log" aria-live="polite">
+        @for (message of messages(); track $index) {
+          <article class="message" [class.user]="message.role === 'user'">
+            <span class="message-role">{{ message.role === 'user' ? 'You' : 'Resume AI' }}</span>
+            <p>{{ message.text }}</p>
+          </article>
+        }
+      </div>
+
+      <label class="composer">
+        <span class="sr-only">Job description</span>
+        <textarea
+          [ngModel]="chatInput()"
+          (ngModelChange)="chatInput.set($event)"
+          rows="8"
+          placeholder="Paste a full job description here. Example: Angular developer with Java, REST APIs, microservices, CI/CD, and cloud deployment experience."
+        ></textarea>
+      </label>
+
+      <div class="actions">
+        <button type="button" class="primary" (click)="submitPrompt()" [disabled]="isGenerating()">
+          {{ isGenerating() ? 'Tailoring...' : 'Tailor resume' }}
+        </button>
+        <button type="button" class="secondary" (click)="exportPdf()" [disabled]="!tailoredResume()">
+          Download PDF
+        </button>
+      </div>
+    </div>
+
+    <div class="insights-panel">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Insights</p>
+          <h2>ATS alignment</h2>
+        </div>
+      </div>
+
+      <article class="insight-card score-card">
+        <span class="score">{{ analysis()?.score ?? 0 }}%</span>
+        <p>{{ analysis()?.summary }}</p>
+      </article>
+
+      <article class="insight-card">
+        <h3>Matched keywords</h3>
+        <div class="chip-list">
+          @for (keyword of analysis()?.matchedKeywords ?? []; track keyword) {
+            <span class="chip success">{{ keyword }}</span>
+          }
+          @if ((analysis()?.matchedKeywords?.length ?? 0) === 0) {
+            <span class="hint">Submit a job description to compute matches.</span>
+          }
+        </div>
+      </article>
+
+      <article class="insight-card">
+        <h3>Missing keywords</h3>
+        <div class="chip-list">
+          @for (keyword of analysis()?.missingKeywords ?? []; track keyword) {
+            <span class="chip muted">{{ keyword }}</span>
+          }
+          @if ((analysis()?.missingKeywords?.length ?? 0) === 0) {
+            <span class="hint">No major gaps detected from the extracted keywords.</span>
+          }
+        </div>
+      </article>
+
+      <article class="insight-card">
+        <h3>Top extracted keywords</h3>
+        <div class="chip-list">
+          @for (keyword of topKeywords(); track keyword) {
+            <span class="chip">{{ keyword }}</span>
+          }
+        </div>
+      </article>
+    </div>
+  </section>
+
+  @if (tailoredResume(); as resume) {
+    <section class="resume-panel" id="resume-preview">
+      <div class="panel-heading">
+        <div>
+          <p class="eyebrow">Preview</p>
+          <h2>Tailored resume</h2>
+        </div>
+      </div>
+
+      <div class="resume-sheet">
+        <header class="resume-header">
+          <div>
+            <h3>{{ resume.personal.name }}</h3>
+            <p>{{ resume.summary }}</p>
+          </div>
+          <div class="resume-contact">
+            <span>{{ resume.personal.email }}</span>
+            <span>{{ resume.personal.phone }}</span>
+          </div>
+        </header>
+
+        <section class="resume-section">
+          <h4>Skills</h4>
+          <div class="chip-list">
+            @for (skill of resume.skills; track skill) {
+              <span class="chip dark">{{ skill }}</span>
+            }
+          </div>
+        </section>
+
+        <section class="resume-section">
+          <h4>Experience</h4>
+          @for (item of resume.experience; track item.company + item.role) {
+            <article class="resume-item">
+              <div class="resume-item-header">
+                <strong>{{ item.role }}</strong>
+                <span>{{ item.company }}</span>
+                <span>{{ item.start }} - {{ item.end }}</span>
+              </div>
+              <p>{{ item.description }}</p>
+            </article>
+          }
+        </section>
+
+        <section class="resume-section">
+          <h4>Education</h4>
+          @for (item of resume.education; track item.institution + item.degree) {
+            <article class="resume-item compact">
+              <div class="resume-item-header">
+                <strong>{{ item.degree }}</strong>
+                <span>{{ item.institution }}</span>
+                <span>{{ item.start }} - {{ item.end }}</span>
+              </div>
+            </article>
+          }
+        </section>
+      </div>
+    </section>
+  }
+</main>

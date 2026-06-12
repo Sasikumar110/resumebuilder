@@ -1,0 +1,26 @@
+{
+  "personal": {
+    "name": "Sasikumar G",
+    "email": "kumarganesan110@gmail.com",
+    "phone": "9626962049"
+  },
+  "summary": "",
+  "skills": ["Java", "Angular"],
+  "experience": [
+    {
+      "company": "ABC Corp",
+      "role": "Developer",
+      "start": "2022",
+      "end": "Present",
+      "description": "Worked on projects"
+    }
+  ],
+  "education": [
+    {
+      "institution": "Sri Krishna College of Technology",
+      "degree": "B.Tech",
+      "start": "2016",
+      "end": "2020"
+    }
+  ]
+}
